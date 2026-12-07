@@ -198,8 +198,10 @@ public class AutoWoodcutter extends Module {
     private void handleAvoidance(PlayerEntity threat) {
         switch (avoidMode.get()) {
             case Flee -> {
-                Vec3d away = mc.player.getPos().subtract(threat.getPos());
-                Vec3d fleeTarget = mc.player.getPos().add(away.normalize().multiply(10.0));
+                Vec3d playerPos = new Vec3d(mc.player.getX(), mc.player.getY(), mc.player.getZ());
+                Vec3d threatPos = new Vec3d(threat.getX(), threat.getY(), threat.getZ());
+                Vec3d away = playerPos.subtract(threatPos);
+                Vec3d fleeTarget = playerPos.add(away.normalize().multiply(10.0));
                 mc.player.setYaw((float) Rotations.getYaw(fleeTarget));
                 mc.options.sneakKey.setPressed(false);
                 mc.options.forwardKey.setPressed(true);
