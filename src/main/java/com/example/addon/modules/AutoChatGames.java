@@ -76,9 +76,41 @@ public class AutoChatGames extends Module {
         if (mc.player == null) return;
 
         Text msg = event.getMessage();
-        String cleanNoObf = stripObfuscated(msg).replaceAll("§.", "").trim();
-        if (cleanNoObf.isEmpty()) return;
+        List<StringBuilder> textLines = new ArrayList<>();
+        List<StringBuilder> colorLines = new ArrayList<>();
+        textLines.add(new StringBuilder());
+        colorLines.add(new StringBuilder());
 
+        msg.visit((style, str) -> {
+            boolean obf = style.isObfuscated();
+            TextColor tc = style.getColor();
+            int rgb = tc != null ? tc.getRgb() : 0xFFFFFF;
+
+            for (int i = 0; i < str.length(); i++) {
+                char c = str.charAt(i);
+                if (c == '\n') {
+                    textLines.add(new StringBuilder());
+                    colorLines.add(new StringBuilder());
+                } else if (!obf) {
+                    textLines.get(textLines.size() - 1).append(c);
+                    if (!Character.isWhitespace(c) && c != '»') {
+                        colorLines.get(colorLines.size() - 1).append(nearestColorCode(rgb));
+                    }
+                }
+            }
+            return Optional.empty();
+        }, Style.EMPTY);
+
+        for (int i = 0; i < textLines.size(); i++) {
+            String clean = textLines.get(i).toString().replaceAll("§.", "").trim();
+            String rowColors = colorLines.get(i).toString();
+            if (!clean.isEmpty() || !rowColors.isEmpty()) {
+                handleLine(clean, rowColors);
+            }
+        }
+    }
+
+    private void handleLine(String cleanNoObf, String rowColors) {
         String upper = cleanNoObf.toUpperCase();
         if (upper.contains("CHATGAMES")) {
             resetState();
@@ -106,7 +138,6 @@ public class AutoChatGames extends Module {
         }
 
         if (mode == Mode.FLAG) {
-            String rowColors = extractFlagRowColors(msg);
             if (rowColors.length() >= 8) {
                 flagRows.add(rowColors);
                 if (flagRows.size() == 6) {
@@ -142,15 +173,6 @@ public class AutoChatGames extends Module {
         }
     }
 
-    private String stripObfuscated(Text text) {
-        StringBuilder sb = new StringBuilder();
-        text.visit((style, str) -> {
-            if (!style.isObfuscated()) sb.append(str);
-            return Optional.empty();
-        }, Style.EMPTY);
-        return sb.toString();
-    }
-
     private String solveMath(String text) {
         Matcher m = MATH_PATTERN.matcher(text);
         if (!m.find()) return null;
@@ -178,31 +200,19 @@ public class AutoChatGames extends Module {
     }
 
     private void addDictWord(String path) {
-        if (path.contains("_")) return;
         String lower = path.toLowerCase(Locale.ROOT);
-        unscrambleDict.putIfAbsent(sortLetters(lower), lower);
+        if (!lower.contains("_")) {
+            unscrambleDict.putIfAbsent(sortLetters(lower), lower);
+        } else {
+            String spaced = lower.replace("_", " ");
+            unscrambleDict.putIfAbsent(sortLetters(spaced), spaced);
+        }
     }
 
     private String sortLetters(String s) {
         char[] chars = s.toLowerCase(Locale.ROOT).replaceAll("[^a-z]", "").toCharArray();
         Arrays.sort(chars);
         return new String(chars);
-    }
-
-    private String extractFlagRowColors(Text text) {
-        StringBuilder sb = new StringBuilder();
-        text.visit((style, str) -> {
-            if (style.isObfuscated()) return Optional.empty();
-            TextColor tc = style.getColor();
-            for (int i = 0; i < str.length(); i++) {
-                char c = str.charAt(i);
-                if (!Character.isWhitespace(c) && c != '»') {
-                    sb.append(nearestColorCode(tc != null ? tc.getRgb() : 0xFFFFFF));
-                }
-            }
-            return Optional.empty();
-        }, Style.EMPTY);
-        return sb.toString();
     }
 
     private char nearestColorCode(int rgb) {
@@ -384,4 +394,3 @@ public class AutoChatGames extends Module {
         }
     }
 }
-   
