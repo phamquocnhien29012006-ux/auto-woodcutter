@@ -13,7 +13,7 @@ import net.minecraft.entity.decoration.ArmorStandEntity;
 import net.minecraft.entity.decoration.DisplayEntity;
 import net.minecraft.text.Text;
 import org.joml.Vector3d;
-import org.joml.Vector3f;
+import org.joml.Vector3fc;
 
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -76,7 +76,7 @@ public class TurretPreview extends Module {
             Double percent = findNearbyBuildingPercent(itemDisplay);
             if (percent == null) continue;
 
-            Vector3f scale = itemDisplay.getDataTracker().get(DisplayEntity.SCALE);
+            Vector3fc scale = itemDisplay.getDataTracker().get(DisplayEntity.SCALE);
             double currentY = scale.y();
 
             String label;
