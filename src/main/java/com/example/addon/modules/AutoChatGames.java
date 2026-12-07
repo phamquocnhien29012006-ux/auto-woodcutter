@@ -384,3 +384,4 @@ public class AutoChatGames extends Module {
         }
     }
 }
+   
