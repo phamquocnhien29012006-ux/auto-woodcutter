@@ -2,6 +2,7 @@ package com.example.addon.modules;
 
 import meteordevelopment.meteorclient.events.game.ReceiveMessageEvent;
 import meteordevelopment.meteorclient.events.world.TickEvent;
+import meteordevelopment.meteorclient.settings.BoolSetting;
 import meteordevelopment.meteorclient.settings.IntSetting;
 import meteordevelopment.meteorclient.settings.Setting;
 import meteordevelopment.meteorclient.settings.SettingGroup;
@@ -13,6 +14,7 @@ import net.minecraft.registry.Registries;
 import net.minecraft.text.Style;
 import net.minecraft.text.Text;
 import net.minecraft.text.TextColor;
+import net.minecraft.util.Formatting;
 import net.minecraft.util.Identifier;
 
 import java.util.*;
@@ -37,6 +39,13 @@ public class AutoChatGames extends Module {
         .defaultValue(0)
         .min(0)
         .sliderMax(3000)
+        .build()
+    );
+
+    private final Setting<Boolean> debugLog = sgGeneral.add(new BoolSetting.Builder()
+        .name("debug-log")
+        .description("Hiện thông báo nhỏ trong chat để kiểm tra mod có đọc được câu hỏi không.")
+        .defaultValue(true)
         .build()
     );
 
@@ -111,11 +120,14 @@ public class AutoChatGames extends Module {
     }
 
     private void handleLine(String cleanNoObf, String rowColors) {
+        if (cleanNoObf.startsWith("↳ [Dịch]") || cleanNoObf.startsWith("[ChatGames]")) return;
+
         String upper = cleanNoObf.toUpperCase();
         if (upper.contains("CHATGAMES")) {
             resetState();
             if (!upper.contains("GAME OVER")) {
                 mode = Mode.WAIT_PROMPT;
+                logDebug("Bắt đầu CHATGAMES...");
             }
             return;
         }
@@ -142,6 +154,7 @@ public class AutoChatGames extends Module {
                 flagRows.add(rowColors);
                 if (flagRows.size() == 6) {
                     String country = matchFlag(flagRows);
+                    logDebug("Cờ -> " + (country != null ? country : "Không nhận ra"));
                     if (country != null) {
                         queueAnswer(country);
                     }
@@ -151,26 +164,44 @@ public class AutoChatGames extends Module {
             return;
         }
 
-        String content = cleanNoObf.replaceFirst("^[»>\\s]+", "").trim();
+        if (!cleanNoObf.contains("»") && !cleanNoObf.contains(">")) return;
+
+        String content = cleanNoObf.replaceFirst("^.*?[»>]\\s*", "");
+        // Lọc bỏ ký tự nhiễu/icon không phải chữ cái, số hoặc dấu trừ ở đầu
+        content = content.replaceFirst("^[^a-zA-Z0-9\\-]+", "").trim();
         if (content.isEmpty()) return;
 
         switch (mode) {
             case MATH -> {
                 String ans = solveMath(content);
+                logDebug("Toán '" + content + "' -> " + ans);
                 if (ans != null) queueAnswer(ans);
                 resetState();
             }
             case TYPE -> {
+                logDebug("Gõ nhanh -> " + content);
                 queueAnswer(content);
                 resetState();
             }
             case UNSCRAMBLE -> {
                 if (unscrambleDict.isEmpty()) buildDictionary();
                 String ans = unscrambleDict.get(sortLetters(content));
+                logDebug("Đảo chữ '" + content + "' -> " + (ans != null ? ans : "Chưa có trong từ điển"));
                 if (ans != null) queueAnswer(ans);
                 resetState();
             }
         }
+    }
+
+    private void logDebug(String msg) {
+        if (!debugLog.get() || mc.inGameHud == null) return;
+        mc.execute(() -> {
+            if (mc.inGameHud != null) {
+                mc.inGameHud.getChatHud().addMessage(
+                    Text.literal("[ChatGames] " + msg).formatted(Formatting.DARK_GRAY)
+                );
+            }
+        });
     }
 
     private String solveMath(String text) {
@@ -379,7 +410,7 @@ public class AutoChatGames extends Module {
 
     private void queueAnswer(String answer) {
         if (delayMs.get() <= 0) {
-            ChatUtils.sendPlayerMsg(answer);
+            mc.execute(() -> ChatUtils.sendPlayerMsg(answer));
         } else {
             pendingAnswer = answer;
             sendAtTime = System.currentTimeMillis() + delayMs.get();
@@ -389,8 +420,9 @@ public class AutoChatGames extends Module {
     @EventHandler
     private void onTick(TickEvent.Pre event) {
         if (pendingAnswer != null && System.currentTimeMillis() >= sendAtTime) {
-            ChatUtils.sendPlayerMsg(pendingAnswer);
+            String ans = pendingAnswer;
             pendingAnswer = null;
+            ChatUtils.sendPlayerMsg(ans);
         }
     }
 }
