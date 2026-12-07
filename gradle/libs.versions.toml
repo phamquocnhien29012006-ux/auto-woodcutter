@@ -1,7 +1,7 @@
 [versions]
 minecraft = "1.21.11"
 fabric-loader = "0.16.10"
-loom = "1.9-SNAPSHOT"
+loom = "1.14.10"
 meteor = "1.21.11-SNAPSHOT"
 
 [libraries]
