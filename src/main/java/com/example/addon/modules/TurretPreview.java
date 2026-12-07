@@ -1,173 +1,139 @@
 package com.example.addon.modules;
 
-import meteordevelopment.meteorclient.events.render.Render3DEvent;
-import meteordevelopment.meteorclient.renderer.ShapeMode;
+import meteordevelopment.meteorclient.events.render.Render2DEvent;
+import meteordevelopment.meteorclient.renderer.text.TextRenderer;
 import meteordevelopment.meteorclient.settings.*;
 import meteordevelopment.meteorclient.systems.modules.Categories;
 import meteordevelopment.meteorclient.systems.modules.Module;
-import meteordevelopment.meteorclient.utils.render.color.SettingColor;
+import meteordevelopment.meteorclient.utils.render.NametagUtils;
+import meteordevelopment.meteorclient.utils.render.color.Color;
 import meteordevelopment.orbit.EventHandler;
-import net.minecraft.util.hit.BlockHitResult;
-import net.minecraft.util.hit.HitResult;
-import net.minecraft.util.math.BlockPos;
+import net.minecraft.entity.Entity;
+import net.minecraft.entity.decoration.ArmorStandEntity;
+import net.minecraft.entity.decoration.DisplayEntity;
+import net.minecraft.text.Text;
+import org.joml.Vector3d;
+import org.joml.Vector3f;
+
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 public class TurretPreview extends Module {
     private final SettingGroup sgGeneral = settings.getDefaultGroup();
-    private final SettingGroup sgRender = settings.createGroup("Render");
 
-    private final Setting<Integer> turretSize = sgGeneral.add(new IntSetting.Builder()
-        .name("turret-size")
-        .description("Size của trụ (tối đa 2000).")
-        .defaultValue(2000)
-        .min(1)
-        .sliderMax(2000)
+    private final Setting<Double> scanRadius = sgGeneral.add(new DoubleSetting.Builder()
+        .name("scan-radius")
+        .description("Bán kính tìm các turret đang xây xung quanh.")
+        .defaultValue(24.0)
+        .min(4.0)
+        .sliderMax(64.0)
         .build()
     );
 
-    private final Setting<Integer> maxFloors = sgGeneral.add(new IntSetting.Builder()
-        .name("max-floors")
-        .description("Số tầng tối đa khi đạt size 2000 (mặc định 8 tầng).")
-        .defaultValue(8)
-        .min(1)
-        .sliderMax(16)
+    private final Setting<Double> startScale = sgGeneral.add(new DoubleSetting.Builder()
+        .name("start-scale")
+        .description("Độ lớn ban đầu của ItemDisplay lúc 0%.")
+        .defaultValue(0.5)
+        .min(0.0)
+        .sliderMax(3.0)
         .build()
     );
 
-    private final Setting<Integer> floorWidth = sgGeneral.add(new IntSetting.Builder()
-        .name("floor-width")
-        .description("Độ rộng mỗi tầng (mặc định 3 = 3x3).")
-        .defaultValue(3)
-        .min(1)
-        .sliderMax(9)
+    private final Setting<Double> maxScaleAt2000 = sgGeneral.add(new DoubleSetting.Builder()
+        .name("max-scale-2000")
+        .description("Chiều cao scale tối đa khi đạt Size 2000 (8 tầng x 3 = 24).")
+        .defaultValue(24.0)
+        .min(1.0)
+        .sliderMax(40.0)
         .build()
     );
 
-    private final Setting<Boolean> showLayerLines = sgGeneral.add(new BoolSetting.Builder()
-        .name("show-layer-lines")
-        .description("Vẽ khung chia rõ từng tầng từ 1 đến 8.")
-        .defaultValue(true)
+    private final Setting<Double> textOffsetY = sgGeneral.add(new DoubleSetting.Builder()
+        .name("text-offset-y")
+        .description("Độ cao của dòng chữ phía trên turret.")
+        .defaultValue(2.6)
+        .min(1.0)
+        .sliderMax(6.0)
         .build()
     );
 
-    private final Setting<Boolean> showCoverageBox = sgGeneral.add(new BoolSetting.Builder()
-        .name("show-coverage-box")
-        .description("Hiện thêm khung vùng phủ tổng theo size (2000) bên ngoài.")
-        .defaultValue(false)
-        .build()
-    );
-
-    private final Setting<Boolean> lockPosition = sgGeneral.add(new BoolSetting.Builder()
-        .name("lock-position")
-        .description("Khóa cố định khung tại vị trí đang trỏ để đi vòng quanh ngắm.")
-        .defaultValue(false)
-        .onChanged(locked -> {
-            if (locked && mc.crosshairTarget instanceof BlockHitResult hit && hit.getType() == HitResult.Type.BLOCK) {
-                lockedPos = hit.getBlockPos();
-            } else if (!locked) {
-                lockedPos = null;
-            }
-        })
-        .build()
-    );
-
-    private final Setting<SettingColor> pillarSideColor = sgRender.add(new ColorSetting.Builder()
-        .name("pillar-side-color")
-        .description("Màu mặt bên của trụ 3x3.")
-        .defaultValue(new SettingColor(255, 105, 180, 45))
-        .build()
-    );
-
-    private final Setting<SettingColor> pillarLineColor = sgRender.add(new ColorSetting.Builder()
-        .name("pillar-line-color")
-        .description("Màu viền của trụ 3x3.")
-        .defaultValue(new SettingColor(255, 105, 180, 230))
-        .build()
-    );
-
-    private final Setting<SettingColor> coverageColor = sgRender.add(new ColorSetting.Builder()
-        .name("coverage-color")
-        .description("Màu khung vùng phủ bên ngoài.")
-        .defaultValue(new SettingColor(0, 200, 255, 160))
-        .visible(showCoverageBox::get)
-        .build()
-    );
-
-    private BlockPos lockedPos = null;
+    private static final Pattern PERCENT_PATTERN = Pattern.compile("(\\d+(?:\\.\\d+)?)%");
 
     public TurretPreview() {
-        super(Categories.Misc, "turret-preview", "Xem trước độ lớn trụ turret 3x3 (cao max 8 tầng, size max 2000).");
-    }
-
-    @Override
-    public void onDeactivate() {
-        lockedPos = null;
-        if (lockPosition.get()) {
-            lockPosition.set(false);
-        }
+        super(Categories.Misc, "turret-preview", "Hiện số Size tương lai ngay phía trên đầu turret đang xây.");
     }
 
     @EventHandler
-    private void onRender(Render3DEvent event) {
+    private void onRender2D(Render2DEvent event) {
         if (mc.player == null || mc.world == null) return;
 
-        BlockPos center = lockedPos;
-        if (center == null) {
-            if (mc.crosshairTarget instanceof BlockHitResult hit && hit.getType() == HitResult.Type.BLOCK) {
-                center = hit.getBlockPos();
+        double maxDistSq = scanRadius.get() * scanRadius.get();
+
+        for (Entity entity : mc.world.getEntities()) {
+            if (!(entity instanceof DisplayEntity.ItemDisplayEntity itemDisplay)) continue;
+            if (mc.player.squaredDistanceTo(itemDisplay) > maxDistSq) continue;
+
+            Double percent = findNearbyBuildingPercent(itemDisplay);
+            if (percent == null) continue;
+
+            Vector3f scale = itemDisplay.getDataTracker().get(DisplayEntity.SCALE);
+            double currentY = scale.y();
+
+            String label;
+            if (percent <= 0.0) {
+                label = "Size tương lai: ? (đang 0%)";
             } else {
-                center = mc.player.getBlockPos();
+                double s0 = startScale.get();
+                double finalScale = s0 + (currentY - s0) / (percent / 100.0);
+                long predictedSize = Math.max(1, Math.min(2000, Math.round(2000.0 * (finalScale / maxScaleAt2000.get()))));
+                int floors = Math.max(1, Math.min(8, (int) Math.round(8.0 * (predictedSize / 2000.0))));
+                label = "Size tương lai: ~" + predictedSize + " (" + floors + "/8 tầng)";
             }
-        }
 
-        int floors = Math.max(1, (int) Math.round(maxFloors.get() * (turretSize.get() / 2000.0)));
-        int w = floorWidth.get();
-        int half = w / 2;
+            Vector3d pos = new Vector3d(
+                itemDisplay.getX(),
+                itemDisplay.getY() + textOffsetY.get(),
+                itemDisplay.getZ()
+            );
 
-        double minX = center.getX() - half;
-        double maxX = minX + w;
-        double minZ = center.getZ() - half;
-        double maxZ = minZ + w;
-        double baseY = center.getY();
-
-        if (showLayerLines.get()) {
-            for (int f = 0; f < floors; f++) {
-                event.renderer.box(
-                    minX, baseY + f, minZ,
-                    maxX, baseY + f + 1.0, maxZ,
-                    pillarSideColor.get(), pillarLineColor.get(), ShapeMode.Both, 0
-                );
+            if (NametagUtils.to2D(pos, 1.1)) {
+                NametagUtils.begin(pos);
+                TextRenderer tr = TextRenderer.get();
+                tr.begin(1.0, false, true);
+                double w = tr.getWidth(label);
+                tr.render(label, -w / 2.0, 0, new Color(255, 220, 80, 255), true);
+                tr.end();
+                NametagUtils.end();
             }
-        } else {
-            event.renderer.box(
-                minX, baseY, minZ,
-                maxX, baseY + floors, maxZ,
-                pillarSideColor.get(), pillarLineColor.get(), ShapeMode.Both, 0
-            );
-        }
-
-        // Vẽ tâm cục Bedrock 1x1 ở đáy
-        event.renderer.box(
-            center.getX(), baseY, center.getZ(),
-            center.getX() + 1.0, baseY + 1.0, center.getZ() + 1.0,
-            new SettingColor(255, 255, 255, 60),
-            new SettingColor(255, 255, 255, 255),
-            ShapeMode.Both, 0
-        );
-
-        // Vẽ thêm khung vùng phủ tổng nếu bật
-        if (showCoverageBox.get()) {
-            double area = (double) turretSize.get() / floors;
-            double side = Math.sqrt(area);
-            double cx = center.getX() + 0.5;
-            double cz = center.getZ() + 0.5;
-            event.renderer.box(
-                cx - side / 2.0, baseY, cz - side / 2.0,
-                cx + side / 2.0, baseY + floors, cz + side / 2.0,
-                new SettingColor(coverageColor.get().r, coverageColor.get().g, coverageColor.get().b, 20),
-                coverageColor.get(),
-                ShapeMode.Both, 0
-            );
         }
     }
+
+    private Double findNearbyBuildingPercent(DisplayEntity.ItemDisplayEntity itemDisplay) {
+        for (Entity other : mc.world.getEntities()) {
+            if (other == itemDisplay) continue;
+            double dx = other.getX() - itemDisplay.getX();
+            double dz = other.getZ() - itemDisplay.getZ();
+            if (dx * dx + dz * dz > 4.0) continue;
+            if (Math.abs(other.getY() - itemDisplay.getY()) > 6.0) continue;
+
+            String textStr = null;
+            if (other instanceof DisplayEntity.TextDisplayEntity textDisplay) {
+                Text t = textDisplay.getDataTracker().get(DisplayEntity.TextDisplayEntity.TEXT);
+                if (t != null) textStr = t.getString();
+            } else if (other instanceof ArmorStandEntity armorStand && armorStand.hasCustomName()) {
+                Text t = armorStand.getCustomName();
+                if (t != null) textStr = t.getString();
+            }
+
+            if (textStr == null) continue;
+            String clean = textStr.replaceAll("§.", "");
+            if (!clean.toLowerCase().contains("building")) continue;
+
+            Matcher m = PERCENT_PATTERN.matcher(clean);
+            if (m.find()) {
+                return Double.parseDouble(m.group(1));
+            }
+        }
+        return null;
+    }
 }
-    
