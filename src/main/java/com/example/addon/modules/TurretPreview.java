@@ -15,6 +15,8 @@ import net.minecraft.text.Text;
 import org.joml.Vector3d;
 import org.joml.Vector3fc;
 
+import java.util.HashMap;
+import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -41,7 +43,7 @@ public class TurretPreview extends Module {
 
     private final Setting<Double> maxScaleAt2000 = sgGeneral.add(new DoubleSetting.Builder()
         .name("max-scale-2000")
-        .description("Chiều cao scale tối đa khi đạt Size 2000 (8 tầng x 3 = 24).")
+        .description("Chiều cao scale tối đa khi đạt Size 2000.")
         .defaultValue(24.0)
         .min(1.0)
         .sliderMax(40.0)
@@ -68,11 +70,26 @@ public class TurretPreview extends Module {
         if (mc.player == null || mc.world == null) return;
 
         double maxDistSq = scanRadius.get() * scanRadius.get();
+        Map<String, DisplayEntity.ItemDisplayEntity> bestPerTurret = new HashMap<>();
 
         for (Entity entity : mc.world.getEntities()) {
             if (!(entity instanceof DisplayEntity.ItemDisplayEntity itemDisplay)) continue;
             if (mc.player.squaredDistanceTo(itemDisplay) > maxDistSq) continue;
 
+            String key = Math.round(itemDisplay.getX()) + "," + Math.round(itemDisplay.getZ());
+            DisplayEntity.ItemDisplayEntity existing = bestPerTurret.get(key);
+            if (existing == null) {
+                bestPerTurret.put(key, itemDisplay);
+            } else {
+                float sNew = itemDisplay.getDataTracker().get(DisplayEntity.SCALE).y();
+                float sOld = existing.getDataTracker().get(DisplayEntity.SCALE).y();
+                if (sNew > sOld) {
+                    bestPerTurret.put(key, itemDisplay);
+                }
+            }
+        }
+
+        for (DisplayEntity.ItemDisplayEntity itemDisplay : bestPerTurret.values()) {
             Double percent = findNearbyBuildingPercent(itemDisplay);
             if (percent == null) continue;
 
@@ -81,13 +98,12 @@ public class TurretPreview extends Module {
 
             String label;
             if (percent <= 0.0) {
-                label = "Size tương lai: ? (đang 0%)";
+                label = "Size: ? (0%)";
             } else {
                 double s0 = startScale.get();
                 double finalScale = s0 + (currentY - s0) / (percent / 100.0);
                 long predictedSize = Math.max(1, Math.min(2000, Math.round(2000.0 * (finalScale / maxScaleAt2000.get()))));
-                int floors = Math.max(1, Math.min(8, (int) Math.round(8.0 * (predictedSize / 2000.0))));
-                label = "Size tương lai: ~" + predictedSize + " (" + floors + "/8 tầng)";
+                label = "Size: ~" + predictedSize;
             }
 
             Vector3d pos = new Vector3d(
