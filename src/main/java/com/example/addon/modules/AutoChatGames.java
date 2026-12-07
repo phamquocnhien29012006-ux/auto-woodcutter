@@ -102,7 +102,7 @@ public class AutoChatGames extends Module {
                     colorLines.add(new StringBuilder());
                 } else if (!obf) {
                     textLines.get(textLines.size() - 1).append(c);
-                    if (!Character.isWhitespace(c) && c != '»') {
+                    if (!Character.isWhitespace(c) && c != '»' && c != '≫') {
                         colorLines.get(colorLines.size() - 1).append(nearestColorCode(rgb));
                     }
                 }
@@ -119,13 +119,22 @@ public class AutoChatGames extends Module {
         }
     }
 
+    private String normalizeSmallCaps(String s) {
+        return s
+            .replace('ᴄ', 'c').replace('ʜ', 'h').replace('ᴀ', 'a')
+            .replace('ᴛ', 't').replace('ɢ', 'g').replace('ᴍ', 'm')
+            .replace('ᴇ', 'e').replace('ѕ', 's').replace('s', 's')
+            .replace('ᴏ', 'o').replace('ᴠ', 'v').replace('ʀ', 'r')
+            .replace('ɴ', 'n').replace('ᴡ', 'w').replace('ᴅ', 'd');
+    }
+
     private void handleLine(String cleanNoObf, String rowColors) {
         if (cleanNoObf.startsWith("↳ [Dịch]") || cleanNoObf.startsWith("[ChatGames]")) return;
 
-        String upper = cleanNoObf.toUpperCase();
-        if (upper.contains("CHATGAMES")) {
+        String normUpper = normalizeSmallCaps(cleanNoObf).toUpperCase(Locale.ROOT);
+        if (normUpper.contains("CHATGAMES")) {
             resetState();
-            if (!upper.contains("GAME OVER")) {
+            if (!normUpper.contains("GAME OVER")) {
                 mode = Mode.WAIT_PROMPT;
                 logDebug("Bắt đầu CHATGAMES...");
             }
@@ -135,7 +144,7 @@ public class AutoChatGames extends Module {
         if (mode == Mode.NONE) return;
 
         if (mode == Mode.WAIT_PROMPT) {
-            String lower = cleanNoObf.toLowerCase();
+            String lower = cleanNoObf.toLowerCase(Locale.ROOT);
             if (lower.contains("solve")) {
                 mode = Mode.MATH;
             } else if (lower.contains("type as fast")) {
@@ -164,10 +173,9 @@ public class AutoChatGames extends Module {
             return;
         }
 
-        if (!cleanNoObf.contains("»") && !cleanNoObf.contains(">")) return;
+        if (!cleanNoObf.contains("≫") && !cleanNoObf.contains("»") && !cleanNoObf.contains(">")) return;
 
-        String content = cleanNoObf.replaceFirst("^.*?[»>]\\s*", "");
-        // Lọc bỏ ký tự nhiễu/icon không phải chữ cái, số hoặc dấu trừ ở đầu
+        String content = cleanNoObf.replaceFirst("^.*?[≫»>]\\s*", "");
         content = content.replaceFirst("^[^a-zA-Z0-9\\-]+", "").trim();
         if (content.isEmpty()) return;
 
@@ -405,6 +413,9 @@ public class AutoChatGames extends Module {
         }),
         Map.entry("Portugal", new String[]{
             "GGGGRRRRRRRR", "GGGYORRRRRRR", "GGGYORRRRRRR", "GGGGRRRRRRRR", "GGGGRRRRRRRR", "GGGGRRRRRRRR"
+        }),
+        Map.entry("Peru", new String[]{
+            "RRRRWWWWRRRR", "RRRRWWWWRRRR", "RRRRWWWWRRRR", "RRRRWWWWRRRR", "RRRRWWWWRRRR", "RRRRWWWWRRRR"
         })
     );
 
