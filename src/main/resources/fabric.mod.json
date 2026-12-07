@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "id": "auto-woodcutter-addon",
+  "version": "1.0.0",
+  "name": "Auto Woodcutter Addon",
+  "description": "Meteor Client addon for auto chopping wood and avoiding nearby players.",
+  "authors": ["User"],
+  "license": "CC0-1.0",
+  "environment": "client",
+  "entrypoints": {
+    "meteor": [
+      "com.example.addon.Addon"
+    ]
+  },
+  "depends": {
+    "java": ">=21",
+    "minecraft": "1.21.11",
+    "meteor-client": "*"
+  }
+}
