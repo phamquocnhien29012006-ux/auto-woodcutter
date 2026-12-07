@@ -20,6 +20,9 @@ repositories {
     }
 }
 
+loom {
+    accessWidenerPath = file("src/main/resources/auto-woodcutter.accesswidener")
+}
 dependencies {
     minecraft libs.minecraft
     mappings "net.fabricmc:yarn:1.21.11+build.4:v2"
