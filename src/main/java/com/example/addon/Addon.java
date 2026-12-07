@@ -1,5 +1,6 @@
 package com.example.addon;
 
+import com.example.addon.modules.AutoChatGames;
 import com.example.addon.modules.AutoTranslate;
 import com.example.addon.modules.AutoWoodcutter;
 import meteordevelopment.meteorclient.addons.MeteorAddon;
@@ -10,6 +11,7 @@ public class Addon extends MeteorAddon {
     public void onInitialize() {
         Modules.get().add(new AutoWoodcutter());
         Modules.get().add(new AutoTranslate());
+        Modules.get().add(new AutoChatGames());
     }
 
     @Override
