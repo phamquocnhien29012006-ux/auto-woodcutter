@@ -14,7 +14,10 @@ import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.item.AxeItem;
 import net.minecraft.registry.tag.BlockTags;
 import net.minecraft.text.Text;
+import net.minecraft.util.hit.BlockHitResult;
+import net.minecraft.util.hit.HitResult;
 import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.math.MathHelper;
 import net.minecraft.util.math.Vec3d;
 
 public class AutoWoodcutter extends Module {
@@ -36,6 +39,15 @@ public class AutoWoodcutter extends Module {
         .build()
     );
 
+    private final Setting<Integer> maxHeight = sgGeneral.add(new IntSetting.Builder()
+        .name("max-height")
+        .description("Độ cao tối đa (tính từ chân) để chặt gỗ, tránh nhắm block quá cao.")
+        .defaultValue(5)
+        .min(1)
+        .sliderMax(7)
+        .build()
+    );
+
     private final Setting<Integer> scanRadius = sgGeneral.add(new IntSetting.Builder()
         .name("scan-radius")
         .description("Bán kính tìm cây gỗ xung quanh.")
@@ -45,9 +57,23 @@ public class AutoWoodcutter extends Module {
         .build()
     );
 
+    private final Setting<Boolean> rotate = sgGeneral.add(new BoolSetting.Builder()
+        .name("rotate")
+        .description("Bật/tắt xoay đầu khi chặt gỗ và di chuyển (tắt để tránh bị anti-cheat phát hiện).")
+        .defaultValue(false)
+        .build()
+    );
+
     private final Setting<Boolean> autoWalk = sgGeneral.add(new BoolSetting.Builder()
         .name("auto-walk")
         .description("Tự động đi tới cây gỗ gần nhất nếu ngoài tầm tay.")
+        .defaultValue(true)
+        .build()
+    );
+
+    private final Setting<Boolean> breakLeaves = sgGeneral.add(new BoolSetting.Builder()
+        .name("break-leaves")
+        .description("Tự động đập lá cây nếu bị chắn đường.")
         .defaultValue(true)
         .build()
     );
@@ -106,7 +132,7 @@ public class AutoWoodcutter extends Module {
     private BlockPos currentTarget = null;
 
     public AutoWoodcutter() {
-        super(Categories.Misc, "auto-woodcutter", "Tự động chặt gỗ và né người chơi để tránh bị phát hiện.");
+        super(Categories.Misc, "auto-woodcutter", "Tự động chặt gỗ trong tầm với và né người chơi.");
     }
 
     @Override
@@ -147,8 +173,8 @@ public class AutoWoodcutter extends Module {
             }
         }
 
-        // 4. Tìm block gỗ gần nhất
-        if (currentTarget == null || !isLog(currentTarget) || isOutOfScan(currentTarget)) {
+        // 4. Tìm block gỗ gần nhất trong tầm cao đủ đập
+        if (currentTarget == null || !isLog(currentTarget) || !isReachableHeight(currentTarget) || isOutOfScan(currentTarget)) {
             currentTarget = findNearestLog();
         }
 
@@ -161,20 +187,53 @@ public class AutoWoodcutter extends Module {
         double distSq = mc.player.getEyePos().squaredDistanceTo(targetCenter);
         double maxRange = chopRange.get();
 
-        // 5. Nếu trong tầm chặt -> xoay và chặt
+        // 5. Nếu trong tầm chặt -> chặt (có hoặc không xoay đầu)
         if (distSq <= maxRange * maxRange) {
             releaseKeys();
-            Rotations.rotate(Rotations.getYaw(targetCenter), Rotations.getPitch(targetCenter), () -> {
+            if (rotate.get()) {
+                Rotations.rotate(Rotations.getYaw(targetCenter), Rotations.getPitch(targetCenter), () -> {
+                    BlockUtils.breakBlock(currentTarget, true);
+                });
+            } else {
                 BlockUtils.breakBlock(currentTarget, true);
-            });
+            }
         } else if (autoWalk.get()) {
-            // 6. Tự động đi tới cây gỗ
-            mc.player.setYaw((float) Rotations.getYaw(targetCenter));
-            mc.options.forwardKey.setPressed(true);
-            mc.options.jumpKey.setPressed(mc.player.horizontalCollision);
+            // 6. Nếu bị lá cây chắn ngay trước mặt -> đập lá
+            if (breakLeaves.get() && mc.crosshairTarget instanceof BlockHitResult hit && hit.getType() == HitResult.Type.BLOCK) {
+                BlockPos hitPos = hit.getBlockPos();
+                if (mc.world.getBlockState(hitPos).isIn(BlockTags.LEAVES)) {
+                    BlockUtils.breakBlock(hitPos, true);
+                    return;
+                }
+            }
+
+            moveTowards(targetCenter, false);
         } else {
             releaseKeys();
         }
+    }
+
+    private void moveTowards(Vec3d target, boolean sprint) {
+        if (rotate.get()) {
+            mc.player.setYaw((float) Rotations.getYaw(target));
+            mc.options.forwardKey.setPressed(true);
+            mc.options.backKey.setPressed(false);
+            mc.options.leftKey.setPressed(false);
+            mc.options.rightKey.setPressed(false);
+        } else {
+            double dx = target.x - mc.player.getX();
+            double dz = target.z - mc.player.getZ();
+            double targetYaw = Math.toDegrees(Math.atan2(-dx, dz));
+            double diff = MathHelper.wrapDegrees(targetYaw - mc.player.getYaw());
+
+            mc.options.forwardKey.setPressed(Math.abs(diff) <= 67.5);
+            mc.options.backKey.setPressed(Math.abs(diff) >= 112.5);
+            mc.options.rightKey.setPressed(diff >= 22.5 && diff <= 157.5);
+            mc.options.leftKey.setPressed(diff <= -22.5 && diff >= -157.5);
+        }
+        mc.options.sprintKey.setPressed(sprint);
+        mc.options.sneakKey.setPressed(false);
+        mc.options.jumpKey.setPressed(mc.player.horizontalCollision);
     }
 
     private PlayerEntity findNearestThreat() {
@@ -202,11 +261,7 @@ public class AutoWoodcutter extends Module {
                 Vec3d threatPos = new Vec3d(threat.getX(), threat.getY(), threat.getZ());
                 Vec3d away = playerPos.subtract(threatPos);
                 Vec3d fleeTarget = playerPos.add(away.normalize().multiply(10.0));
-                mc.player.setYaw((float) Rotations.getYaw(fleeTarget));
-                mc.options.sneakKey.setPressed(false);
-                mc.options.forwardKey.setPressed(true);
-                mc.options.sprintKey.setPressed(true);
-                mc.options.jumpKey.setPressed(mc.player.horizontalCollision);
+                moveTowards(fleeTarget, true);
             }
             case PauseAndSneak -> {
                 releaseKeys();
@@ -227,14 +282,15 @@ public class AutoWoodcutter extends Module {
     private BlockPos findNearestLog() {
         BlockPos playerPos = mc.player.getBlockPos();
         int r = scanRadius.get();
+        int maxH = maxHeight.get();
         BlockPos best = null;
         double bestDistSq = Double.MAX_VALUE;
 
         for (int x = -r; x <= r; x++) {
-            for (int y = -4; y <= 10; y++) {
+            for (int y = -2; y <= maxH; y++) {
                 for (int z = -r; z <= r; z++) {
                     BlockPos pos = playerPos.add(x, y, z);
-                    if (isLog(pos)) {
+                    if (isLog(pos) && isReachableHeight(pos)) {
                         double dSq = playerPos.getSquaredDistance(pos);
                         if (dSq < bestDistSq) {
                             bestDistSq = dSq;
@@ -245,6 +301,12 @@ public class AutoWoodcutter extends Module {
             }
         }
         return best;
+    }
+
+    private boolean isReachableHeight(BlockPos pos) {
+        double verticalDist = Math.abs((pos.getY() + 0.5) - mc.player.getEyeY());
+        int dy = pos.getY() - mc.player.getBlockPos().getY();
+        return dy >= -2 && dy <= maxHeight.get() && verticalDist <= chopRange.get();
     }
 
     private boolean isLog(BlockPos pos) {
@@ -259,6 +321,9 @@ public class AutoWoodcutter extends Module {
     private void releaseKeys() {
         if (mc.options == null) return;
         mc.options.forwardKey.setPressed(false);
+        mc.options.backKey.setPressed(false);
+        mc.options.leftKey.setPressed(false);
+        mc.options.rightKey.setPressed(false);
         mc.options.sprintKey.setPressed(false);
         mc.options.sneakKey.setPressed(false);
         mc.options.jumpKey.setPressed(false);
