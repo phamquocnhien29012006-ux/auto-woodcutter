@@ -152,7 +152,6 @@ public class AutoChatGames extends Module {
 
         String normLower = normalizeSmallCaps(cleanNoObf).toLowerCase(Locale.ROOT);
 
-        // Auto-learn khi server báo ANSWER: ...
         if (autoLearn.get() && normLower.startsWith("answer:")) {
             String learned = cleanNoObf.replaceFirst("^.*?:\\s*", "").trim();
             if (!learned.isEmpty()) {
@@ -401,31 +400,37 @@ public class AutoChatGames extends Module {
         String bestCountry = null;
         double bestScore = 0.0;
 
-        List> allFlags = new ArrayList<>();
-        allFlags.addAll(learnedFlags.entrySet());
-        allFlags.addAll(FLAGS.entrySet());
-
-        for (Map.Entry<String, String[]> entry : allFlags) {
-            String[] pattern = entry.getValue();
-            int rowCount = Math.min(rows.size(), pattern.length);
-            int matches = 0;
-            int total = 0;
-            for (int r = 0; r < rowCount; r++) {
-                String actualRow = rows.get(r);
-                String targetRow = pattern[r];
-                int len = Math.min(actualRow.length(), targetRow.length());
-                for (int c = 0; c < len; c++) {
-                    total++;
-                    if (actualRow.charAt(c) == targetRow.charAt(c)) matches++;
-                }
+        for (Map.Entry<String, String[]> entry : learnedFlags.entrySet()) {
+            double score = scoreFlag(rows, entry.getValue());
+            if (score > bestScore) {
+                bestScore = score;
+                bestCountry = entry.getKey();
             }
-            double score = total > 0 ? (double) matches / total : 0.0;
+        }
+        for (Map.Entry<String, String[]> entry : FLAGS.entrySet()) {
+            double score = scoreFlag(rows, entry.getValue());
             if (score > bestScore) {
                 bestScore = score;
                 bestCountry = entry.getKey();
             }
         }
         return bestScore >= 0.78 ? bestCountry : null;
+    }
+
+    private double scoreFlag(List<String> rows, String[] pattern) {
+        int rowCount = Math.min(rows.size(), pattern.length);
+        int matches = 0;
+        int total = 0;
+        for (int r = 0; r < rowCount; r++) {
+            String actualRow = rows.get(r);
+            String targetRow = pattern[r];
+            int len = Math.min(actualRow.length(), targetRow.length());
+            for (int c = 0; c < len; c++) {
+                total++;
+                if (actualRow.charAt(c) == targetRow.charAt(c)) matches++;
+            }
+        }
+        return total > 0 ? (double) matches / total : 0.0;
     }
 
     private static final Map<String, String[]> FLAGS = Map.ofEntries(
