@@ -416,6 +416,9 @@ public class AutoChatGames extends Module {
         }),
         Map.entry("Peru", new String[]{
             "RRRRWWWWRRRR", "RRRRWWWWRRRR", "RRRRWWWWRRRR", "RRRRWWWWRRRR", "RRRRWWWWRRRR", "RRRRWWWWRRRR"
+        }),
+        Map.entry("Saudi Arabia", new String[]{
+            "GGGGGGGGGGGG", "GGWWWWWWWWGG", "GGGGGGGGGGGG", "GGGWWWWWWGGG", "GGGGGGGGGGGG", "GGGGGGGGGGGG"
         })
     );
 
