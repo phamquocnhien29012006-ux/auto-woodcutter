@@ -1,9 +1,9 @@
 package com.example.addon;
 
 import com.example.addon.modules.AutoChatGames;
+import com.example.addon.modules.AutoGG;
 import com.example.addon.modules.AutoTranslate;
 import com.example.addon.modules.AutoWoodcutter;
-import com.example.addon.modules.TurretPreview;
 import meteordevelopment.meteorclient.addons.MeteorAddon;
 import meteordevelopment.meteorclient.systems.modules.Modules;
 
@@ -13,7 +13,7 @@ public class Addon extends MeteorAddon {
         Modules.get().add(new AutoWoodcutter());
         Modules.get().add(new AutoTranslate());
         Modules.get().add(new AutoChatGames());
-        Modules.get().add(new TurretPreview());
+        Modules.get().add(new AutoGG());
     }
 
     @Override
