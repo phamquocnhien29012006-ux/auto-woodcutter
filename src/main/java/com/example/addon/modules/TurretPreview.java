@@ -15,14 +15,13 @@ import net.minecraft.text.Text;
 import org.joml.Vector3d;
 import org.joml.Vector3fc;
 
-import java.util.HashMap;
-import java.util.Locale;
-import java.util.Map;
+import java.util.*;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 public class TurretPreview extends Module {
     private final SettingGroup sgGeneral = settings.getDefaultGroup();
+    private final SettingGroup sgCalib = settings.createGroup("Calibration (2 Diem Chuan)");
 
     private final Setting<Double> scanRadius = sgGeneral.add(new DoubleSetting.Builder()
         .name("scan-radius")
@@ -33,12 +32,19 @@ public class TurretPreview extends Module {
         .build()
     );
 
-    private final Setting<Double> maxScaleAt2000 = sgGeneral.add(new DoubleSetting.Builder()
-        .name("max-scale-2000")
-        .description("Chiều cao scale tối đa khi đạt Size 2000.")
-        .defaultValue(48.0)
-        .min(1.0)
-        .sliderMax(100.0)
+    private final Setting<Double> sizeBuffPercent = sgGeneral.add(new DoubleSetting.Builder()
+        .name("size-buff-percent")
+        .description("Phần trăm buff Size đang có (0 = không buff, 20 = +20%, 100 = x2).")
+        .defaultValue(0.0)
+        .min(0.0)
+        .sliderMax(500.0)
+        .build()
+    );
+
+    private final Setting<Boolean> showRawScale = sgGeneral.add(new BoolSetting.Builder()
+        .name("show-raw-scale")
+        .description("Hiện thêm giá trị Scale dự kiến (S=...) để tiện hiệu chỉnh mốc Point 2.")
+        .defaultValue(false)
         .build()
     );
 
@@ -48,6 +54,42 @@ public class TurretPreview extends Module {
         .defaultValue(2.6)
         .min(1.0)
         .sliderMax(6.0)
+        .build()
+    );
+
+    private final Setting<Double> calibScale1 = sgCalib.add(new DoubleSetting.Builder()
+        .name("point1-scale")
+        .description("Giá trị Scale đo được của tháp chuẩn 1.")
+        .defaultValue(2.16)
+        .min(0.1)
+        .sliderMax(50.0)
+        .build()
+    );
+
+    private final Setting<Integer> calibSize1 = sgCalib.add(new IntSetting.Builder()
+        .name("point1-size")
+        .description("Size thật của tháp chuẩn 1.")
+        .defaultValue(90)
+        .min(1)
+        .sliderMax(3000)
+        .build()
+    );
+
+    private final Setting<Double> calibScale2 = sgCalib.add(new DoubleSetting.Builder()
+        .name("point2-scale")
+        .description("Giá trị Scale đo được của tháp chuẩn 2.")
+        .defaultValue(12.65)
+        .min(0.5)
+        .sliderMax(100.0)
+        .build()
+    );
+
+    private final Setting<Integer> calibSize2 = sgCalib.add(new IntSetting.Builder()
+        .name("point2-size")
+        .description("Size thật của tháp chuẩn 2.")
+        .defaultValue(295)
+        .min(1)
+        .sliderMax(3000)
         .build()
     );
 
@@ -61,16 +103,25 @@ public class TurretPreview extends Module {
         long remSeconds;
     }
 
+    private static class Sample {
+        final long remSec;
+        final double scale;
+        Sample(long remSec, double scale) {
+            this.remSec = remSec;
+            this.scale = scale;
+        }
+    }
+
     private static class TurretTracker {
-        double firstScale = -1;
-        long firstRemSec = -1;
+        final List<Sample> samples = new ArrayList<>();
+        long lastRemSec = -1;
         long lastSeenMs = 0;
     }
 
     private final Map<String, TurretTracker> trackers = new HashMap<>();
 
     public TurretPreview() {
-        super(Categories.Misc, "turret-preview", "Tính Size tương lai dựa theo tốc độ lớn lên của turret.");
+        super(Categories.Misc, "turret-preview", "Dự đoán Size turret bằng hồi quy tuyến tính và hiệu chỉnh 2 điểm.");
     }
 
     @Override
@@ -114,31 +165,30 @@ public class TurretPreview extends Module {
             TurretTracker tracker = trackers.computeIfAbsent(key, k -> new TurretTracker());
             tracker.lastSeenMs = now;
 
-            if (tracker.firstScale < 0 || currentY < tracker.firstScale) {
-                tracker.firstScale = currentY;
-                tracker.firstRemSec = info.remSeconds;
-            }
-
-            Double predictedFinalScale = null;
-            if (tracker.firstRemSec > 0 && info.remSeconds >= 0 && tracker.firstRemSec > info.remSeconds) {
-                double ds = currentY - tracker.firstScale;
-                double dt = tracker.firstRemSec - info.remSeconds;
-                if (ds > 0.0001 && dt > 0.5) {
-                    double ratePerSec = ds / dt;
-                    predictedFinalScale = currentY + ratePerSec * info.remSeconds;
+            if (info.remSeconds >= 0 && info.remSeconds != tracker.lastRemSec) {
+                tracker.lastRemSec = info.remSeconds;
+                tracker.samples.add(new Sample(info.remSeconds, currentY));
+                if (tracker.samples.size() > 60) {
+                    tracker.samples.remove(0);
                 }
             }
 
+            Double predictedFinalScale = computeLeastSquaresFinalScale(tracker.samples, currentY, info.remSeconds);
             if (predictedFinalScale == null && info.percent > 0.0) {
                 predictedFinalScale = currentY / (info.percent / 100.0);
             }
 
             String label;
             if (predictedFinalScale == null) {
-                label = "Dang do toc do... (" + String.format(Locale.US, "%.0f", info.percent) + "%)";
+                label = "Dang do... (" + String.format(Locale.US, "%.0f", info.percent) + "%)";
             } else {
-                long predictedSize = Math.max(1, Math.min(2000, Math.round(2000.0 * (predictedFinalScale / maxScaleAt2000.get()))));
+                double baseSize = interpolateSize(predictedFinalScale);
+                double buffMult = 1.0 + (sizeBuffPercent.get() / 100.0);
+                long predictedSize = Math.max(1, Math.round(baseSize * buffMult));
                 label = "Size: ~" + predictedSize;
+                if (showRawScale.get()) {
+                    label += String.format(Locale.US, " (S=%.2f)", predictedFinalScale);
+                }
             }
 
             Vector3d pos = new Vector3d(
@@ -159,6 +209,47 @@ public class TurretPreview extends Module {
         }
 
         trackers.entrySet().removeIf(e -> now - e.getValue().lastSeenMs > 10000);
+    }
+
+    private Double computeLeastSquaresFinalScale(List<Sample> samples, double currentY, long currentRemSec) {
+        if (samples.size() < 4 || currentRemSec < 0) return null;
+
+        long t0 = samples.get(0).remSec;
+        long tLast = samples.get(samples.size() - 1).remSec;
+        if (t0 - tLast < 3) return null;
+
+        double sumX = 0, sumY = 0, sumXX = 0, sumXY = 0;
+        int n = samples.size();
+        for (Sample s : samples) {
+            double x = (double) (t0 - s.remSec);
+            double y = s.scale;
+            sumX += x;
+            sumY += y;
+            sumXX += x * x;
+            sumXY += x * y;
+        }
+
+        double denom = n * sumXX - sumX * sumX;
+        if (Math.abs(denom) < 1e-9) return null;
+
+        double slope = (n * sumXY - sumX * sumY) / denom;
+        if (slope <= 0.00001) return null;
+
+        return currentY + slope * currentRemSec;
+    }
+
+    private double interpolateSize(double finalScale) {
+        double s1 = calibScale1.get();
+        double z1 = calibSize1.get();
+        double s2 = calibScale2.get();
+        double z2 = calibSize2.get();
+
+        if (Math.abs(s2 - s1) < 0.001) {
+            return z1 * (finalScale / Math.max(0.1, s1));
+        }
+        double slope = (z2 - z1) / (s2 - s1);
+        double res = z1 + (finalScale - s1) * slope;
+        return Math.max(1.0, res);
     }
 
     private BuildingInfo findNearbyBuildingInfo(DisplayEntity.ItemDisplayEntity itemDisplay) {
