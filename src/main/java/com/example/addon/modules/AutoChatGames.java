@@ -17,6 +17,11 @@ import net.minecraft.text.TextColor;
 import net.minecraft.util.Formatting;
 import net.minecraft.util.Identifier;
 
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.util.*;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -42,9 +47,16 @@ public class AutoChatGames extends Module {
         .build()
     );
 
+    private final Setting<Boolean> autoLearn = sgGeneral.add(new BoolSetting.Builder()
+        .name("auto-learn")
+        .description("Tự động học từ và cờ mới từ dòng ANSWER của server.")
+        .defaultValue(true)
+        .build()
+    );
+
     private final Setting<Boolean> debugLog = sgGeneral.add(new BoolSetting.Builder()
         .name("debug-log")
-        .description("Hiện thông báo nhỏ trong chat để kiểm tra mod có đọc được câu hỏi không.")
+        .description("Hiện thông báo nhỏ trong chat để theo dõi trạng thái giải và học từ mới.")
         .defaultValue(true)
         .build()
     );
@@ -52,26 +64,33 @@ public class AutoChatGames extends Module {
     private static final Pattern MATH_PATTERN = Pattern.compile("(-?\\d+)\\s*([+\\-*/xX×÷])\\s*(-?\\d+)");
 
     private final Map<String, String> unscrambleDict = new HashMap<>();
+    private final Map<String, String[]> learnedFlags = new HashMap<>();
     private final List<String> flagRows = new ArrayList<>();
 
     private Mode mode = Mode.NONE;
+    private boolean lastWasUnknownUnscramble = false;
+    private List<String> lastUnknownFlagRows = null;
+
     private String pendingAnswer = null;
     private long sendAtTime = 0;
 
     public AutoChatGames() {
-        super(Categories.Misc, "auto-chatgames", "Tự động giải CHATGAMES (Toán, Gõ nhanh, Đảo chữ, Đoán cờ).");
+        super(Categories.Misc, "auto-chatgames", "Tự động giải và tự học CHATGAMES (Toán, Gõ nhanh, Đảo chữ, Đoán cờ).");
     }
 
     @Override
     public void onActivate() {
         if (unscrambleDict.isEmpty()) {
             buildDictionary();
+            loadLearnedData();
         }
     }
 
     @Override
     public void onDeactivate() {
         resetState();
+        lastWasUnknownUnscramble = false;
+        lastUnknownFlagRows = null;
         pendingAnswer = null;
     }
 
@@ -131,11 +150,29 @@ public class AutoChatGames extends Module {
     private void handleLine(String cleanNoObf, String rowColors) {
         if (cleanNoObf.startsWith("↳ [Dịch]") || cleanNoObf.startsWith("[ChatGames]")) return;
 
-        String normUpper = normalizeSmallCaps(cleanNoObf).toUpperCase(Locale.ROOT);
-        if (normUpper.contains("CHATGAMES")) {
+        String normLower = normalizeSmallCaps(cleanNoObf).toLowerCase(Locale.ROOT);
+
+        // Auto-learn khi server báo ANSWER: ...
+        if (autoLearn.get() && normLower.startsWith("answer:")) {
+            String learned = cleanNoObf.replaceFirst("^.*?:\\s*", "").trim();
+            if (!learned.isEmpty()) {
+                if (lastWasUnknownUnscramble) {
+                    learnWord(learned, true);
+                    lastWasUnknownUnscramble = false;
+                } else if (lastUnknownFlagRows != null && lastUnknownFlagRows.size() >= 5) {
+                    learnFlag(learned, lastUnknownFlagRows, true);
+                    lastUnknownFlagRows = null;
+                }
+            }
+            return;
+        }
+
+        if (normLower.contains("chatgames")) {
             resetState();
-            if (!normUpper.contains("GAME OVER")) {
+            if (!normLower.contains("game over")) {
                 mode = Mode.WAIT_PROMPT;
+                lastWasUnknownUnscramble = false;
+                lastUnknownFlagRows = null;
                 logDebug("Bắt đầu CHATGAMES...");
             }
             return;
@@ -144,14 +181,13 @@ public class AutoChatGames extends Module {
         if (mode == Mode.NONE) return;
 
         if (mode == Mode.WAIT_PROMPT) {
-            String lower = cleanNoObf.toLowerCase(Locale.ROOT);
-            if (lower.contains("solve")) {
+            if (normLower.contains("solve")) {
                 mode = Mode.MATH;
-            } else if (lower.contains("type as fast")) {
+            } else if (normLower.contains("type as fast")) {
                 mode = Mode.TYPE;
-            } else if (lower.contains("unscramble")) {
+            } else if (normLower.contains("unscramble")) {
                 mode = Mode.UNSCRAMBLE;
-            } else if (lower.contains("flag belongs to") || lower.contains("name the country")) {
+            } else if (normLower.contains("flag belongs to") || normLower.contains("name the country")) {
                 mode = Mode.FLAG;
                 flagRows.clear();
             }
@@ -161,13 +197,17 @@ public class AutoChatGames extends Module {
         if (mode == Mode.FLAG) {
             if (rowColors.length() >= 8) {
                 flagRows.add(rowColors);
-                if (flagRows.size() == 6) {
+                if (flagRows.size() >= 5) {
                     String country = matchFlag(flagRows);
-                    logDebug("Cờ -> " + (country != null ? country : "Không nhận ra"));
                     if (country != null) {
+                        logDebug("Cờ -> " + country);
                         queueAnswer(country);
+                        resetState();
+                    } else if (flagRows.size() == 6) {
+                        logDebug("Cờ -> Chưa biết (đang chờ học)");
+                        lastUnknownFlagRows = new ArrayList<>(flagRows);
+                        resetState();
                     }
-                    resetState();
                 }
             }
             return;
@@ -194,10 +234,72 @@ public class AutoChatGames extends Module {
             case UNSCRAMBLE -> {
                 if (unscrambleDict.isEmpty()) buildDictionary();
                 String ans = unscrambleDict.get(sortLetters(content));
-                logDebug("Đảo chữ '" + content + "' -> " + (ans != null ? ans : "Chưa có trong từ điển"));
-                if (ans != null) queueAnswer(ans);
+                if (ans != null) {
+                    logDebug("Đảo chữ '" + content + "' -> " + ans);
+                    queueAnswer(ans);
+                } else {
+                    logDebug("Đảo chữ '" + content + "' -> Chưa có (đang chờ học)");
+                    lastWasUnknownUnscramble = true;
+                }
                 resetState();
             }
+        }
+    }
+
+    private void learnWord(String word, boolean saveToFile) {
+        String clean = word.toLowerCase(Locale.ROOT).trim();
+        String key = sortLetters(clean);
+        if (key.isEmpty()) return;
+        unscrambleDict.put(key, clean);
+        if (saveToFile) {
+            appendLearnedLine("WORD:" + clean);
+            logDebug("Đã học từ mới: " + clean);
+        }
+    }
+
+    private void learnFlag(String country, List<String> rows, boolean saveToFile) {
+        String[] arr = rows.toArray(new String[0]);
+        learnedFlags.put(country, arr);
+        if (saveToFile) {
+            appendLearnedLine("FLAG:" + country + "|" + String.join(",", rows));
+            logDebug("Đã học cờ mới: " + country);
+        }
+    }
+
+    private Path getLearnedFilePath() {
+        return mc.runDirectory.toPath().resolve("meteor-client").resolve("chatgames-learned.txt");
+    }
+
+    private void loadLearnedData() {
+        Path path = getLearnedFilePath();
+        if (!Files.exists(path)) return;
+        try {
+            for (String line : Files.readAllLines(path, StandardCharsets.UTF_8)) {
+                if (line.startsWith("WORD:")) {
+                    learnWord(line.substring(5), false);
+                } else if (line.startsWith("FLAG:")) {
+                    String body = line.substring(5);
+                    int sep = body.indexOf('|');
+                    if (sep > 0) {
+                        String country = body.substring(0, sep);
+                        String[] rows = body.substring(sep + 1).split(",");
+                        if (rows.length >= 5) {
+                            learnedFlags.put(country, rows);
+                        }
+                    }
+                }
+            }
+        } catch (IOException ignored) {
+        }
+    }
+
+    private void appendLearnedLine(String line) {
+        Path path = getLearnedFilePath();
+        try {
+            Files.createDirectories(path.getParent());
+            Files.writeString(path, line + "\n", StandardCharsets.UTF_8,
+                StandardOpenOption.CREATE, StandardOpenOption.APPEND);
+        } catch (IOException ignored) {
         }
     }
 
@@ -236,6 +338,16 @@ public class AutoChatGames extends Module {
         for (Identifier id : Registries.BLOCK.getIds()) addDictWord(id.getPath());
         for (Identifier id : Registries.ITEM.getIds()) addDictWord(id.getPath());
         for (Identifier id : Registries.ENTITY_TYPE.getIds()) addDictWord(id.getPath());
+
+        String[] extraWords = {
+            "minerefine", "harvest", "picture", "turret", "rebirth", "prestige", "fortune",
+            "efficiency", "blast", "bulwark", "nebula", "catalyst", "pharaoh", "pyramid",
+            "sphinx", "ziggurat", "crystal", "booster", "tokens", "credits", "dungeon",
+            "ruins", "woodland", "supernova", "celestial", "statue", "automine"
+        };
+        for (String w : extraWords) {
+            unscrambleDict.putIfAbsent(sortLetters(w), w);
+        }
     }
 
     private void addDictWord(String path) {
@@ -289,11 +401,16 @@ public class AutoChatGames extends Module {
         String bestCountry = null;
         double bestScore = 0.0;
 
-        for (Map.Entry<String, String[]> entry : FLAGS.entrySet()) {
+        List> allFlags = new ArrayList<>();
+        allFlags.addAll(learnedFlags.entrySet());
+        allFlags.addAll(FLAGS.entrySet());
+
+        for (Map.Entry<String, String[]> entry : allFlags) {
             String[] pattern = entry.getValue();
+            int rowCount = Math.min(rows.size(), pattern.length);
             int matches = 0;
             int total = 0;
-            for (int r = 0; r < 6; r++) {
+            for (int r = 0; r < rowCount; r++) {
                 String actualRow = rows.get(r);
                 String targetRow = pattern[r];
                 int len = Math.min(actualRow.length(), targetRow.length());
@@ -308,7 +425,7 @@ public class AutoChatGames extends Module {
                 bestCountry = entry.getKey();
             }
         }
-        return bestScore >= 0.72 ? bestCountry : null;
+        return bestScore >= 0.78 ? bestCountry : null;
     }
 
     private static final Map<String, String[]> FLAGS = Map.ofEntries(
