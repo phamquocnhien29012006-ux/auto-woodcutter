@@ -17,6 +17,8 @@ import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.MathHelper;
 import net.minecraft.util.math.Vec3d;
 import net.minecraft.world.RaycastContext;
+import net.minecraft.world.chunk.ChunkSection;
+import net.minecraft.world.chunk.WorldChunk;
 
 import java.util.HashMap;
 import java.util.List;
@@ -49,11 +51,11 @@ public class AutoBlockAim extends Module {
 
     private final Setting<Integer> scanRadius = sgGeneral.add(new IntSetting.Builder()
         .name("scan-radius")
-        .description("Bán kính quét block xung quanh.")
-        .defaultValue(36)
+        .description("Bán kính quét block xung quanh (tối đa 200 block).")
+        .defaultValue(200)
         .min(5)
-        .max(64)
-        .sliderRange(5, 64)
+        .max(200)
+        .sliderRange(5, 200)
         .build()
     );
 
@@ -126,10 +128,10 @@ public class AutoBlockAim extends Module {
     private final Setting<Double> throwRange = sgMove.add(new DoubleSetting.Builder()
         .name("throw-range")
         .description("Khoảng cách tối đa có thể đứng yên để ném/click.")
-        .defaultValue(22.0)
+        .defaultValue(64.0)
         .min(3.0)
-        .max(48.0)
-        .sliderRange(3.0, 48.0)
+        .max(200.0)
+        .sliderRange(3.0, 200.0)
         .visible(autoMove::get)
         .build()
     );
@@ -146,6 +148,7 @@ public class AutoBlockAim extends Module {
     );
 
     private int delayTicks = 0;
+    private int scanCooldownTicks = 0;
     private BlockPos currentTarget = null;
     private Vec3d lastPos = null;
     private int stuckTicks = 0;
@@ -169,6 +172,7 @@ public class AutoBlockAim extends Module {
 
     private void resetState() {
         delayTicks = 0;
+        scanCooldownTicks = 0;
         currentTarget = null;
         lastPos = null;
         stuckTicks = 0;
@@ -181,6 +185,7 @@ public class AutoBlockAim extends Module {
         if (mc.player == null || mc.world == null || mc.interactionManager == null) return;
 
         if (delayTicks > 0) delayTicks--;
+        if (scanCooldownTicks > 0) scanCooldownTicks--;
 
         if (onlyWhenHoldingAxe.get() && !mc.player.getMainHandStack().isIn(ItemTags.AXES)) {
             releaseMoveKeys();
@@ -196,13 +201,11 @@ public class AutoBlockAim extends Module {
         long now = System.currentTimeMillis();
         recentTargets.entrySet().removeIf(e -> now > e.getValue());
 
-        // Đang gỡ kẹt khi di chuyển
         if (recoveryTicks > 0) {
             handleStuckRecovery(now);
             return;
         }
 
-        // Kiểm tra mục tiêu hiện tại còn tồn tại / chưa vào cooldown
         if (currentTarget != null) {
             if (recentTargets.containsKey(currentTarget) || !allowed.contains(mc.world.getBlockState(currentTarget).getBlock())) {
                 currentTarget = null;
@@ -210,14 +213,18 @@ public class AutoBlockAim extends Module {
         }
 
         if (currentTarget == null) {
+            if (scanCooldownTicks > 0) {
+                releaseMoveKeys();
+                return;
+            }
             currentTarget = findBestBlock(allowed);
             stuckTicks = 0;
             lastPos = posOf(mc.player);
-        }
-
-        if (currentTarget == null) {
-            releaseMoveKeys();
-            return;
+            if (currentTarget == null) {
+                scanCooldownTicks = 15;
+                releaseMoveKeys();
+                return;
+            }
         }
 
         Vec3d eyePos = new Vec3d(mc.player.getX(), mc.player.getEyeY(), mc.player.getZ());
@@ -225,10 +232,8 @@ public class AutoBlockAim extends Module {
         double dist = eyePos.distanceTo(aimPoint);
         boolean canSee = hasLineOfSight(eyePos, aimPoint, currentTarget);
 
-        // Nếu đang bật autoMove và chưa vào tầm hoặc bị che khuất -> di chuyển lại gần
         if (autoMove.get() && (!canSee || dist > throwRange.get()) && dist > minDistance.get()) {
             moveTowards(aimPoint);
-            // Vừa đi vừa xoay đầu từ từ về hướng block cho tự nhiên
             smoothRotateTowards(aimPoint.add(0, dist * gravityComp.get(), 0), rotateSpeed.get() * 0.6);
             checkIfStuck();
             return;
@@ -237,18 +242,15 @@ public class AutoBlockAim extends Module {
         releaseMoveKeys();
         stuckTicks = 0;
 
-        // Nếu không bật autoMove mà bị che tầm nhìn thì bỏ qua để tìm block khác nhìn thấy được
         if (!canSee) {
             recentTargets.put(currentTarget, now + 2000L);
             currentTarget = null;
             return;
         }
 
-        // Xoay đầu mượt tới block
         Vec3d compensatedAim = aimPoint.add(0, dist * gravityComp.get(), 0);
         boolean aimed = smoothRotateTowards(compensatedAim, rotateSpeed.get());
 
-        // Chỉ click khi đầu đã xoay chuẩn vào block và hết delay
         if (aimed && delayTicks == 0) {
             performClick(currentTarget);
             if (targetCooldownSec.get() > 0) {
@@ -283,6 +285,13 @@ public class AutoBlockAim extends Module {
         BlockPos origin = mc.player.getBlockPos();
         Vec3d eyePos = new Vec3d(mc.player.getX(), mc.player.getEyeY(), mc.player.getZ());
         int r = scanRadius.get();
+        double maxDistSq = (double) r * r;
+
+        int minChunkX = (origin.getX() - r) >> 4;
+        int maxChunkX = (origin.getX() + r) >> 4;
+        int minChunkZ = (origin.getZ() - r) >> 4;
+        int maxChunkZ = (origin.getZ() + r) >> 4;
+        int bottomY = mc.world.getBottomY();
 
         BlockPos bestVisible = null;
         double bestVisibleDistSq = Double.MAX_VALUE;
@@ -290,31 +299,56 @@ public class AutoBlockAim extends Module {
         BlockPos bestAny = null;
         double bestAnyDistSq = Double.MAX_VALUE;
 
-        for (int dx = -r; dx <= r; dx++) {
-            for (int dz = -r; dz <= r; dz++) {
-                for (int dy = -8; dy <= r; dy++) {
-                    BlockPos pos = origin.add(dx, dy, dz);
-                    if (recentTargets.containsKey(pos)) continue;
+        BlockPos.Mutable mutable = new BlockPos.Mutable();
 
-                    BlockState state = mc.world.getBlockState(pos);
-                    if (!allowed.contains(state.getBlock())) continue;
+        for (int cx = minChunkX; cx <= maxChunkX; cx++) {
+            for (int cz = minChunkZ; cz <= maxChunkZ; cz++) {
+                WorldChunk chunk = mc.world.getChunkManager().getWorldChunk(cx, cz);
+                if (chunk == null) continue;
 
-                    Vec3d center = Vec3d.ofCenter(pos);
-                    double distSq = eyePos.squaredDistanceTo(center);
+                int startX = cx << 4;
+                int startZ = cz << 4;
+                ChunkSection[] sections = chunk.getSectionArray();
 
-                    if (hasLineOfSight(eyePos, center, pos)) {
-                        if (distSq < bestVisibleDistSq) {
-                            bestVisibleDistSq = distSq;
-                            bestVisible = pos;
+                for (int si = 0; si < sections.length; si++) {
+                    ChunkSection section = sections[si];
+                    if (section == null || section.isEmpty()) continue;
+                    if (!section.hasAny(st -> allowed.contains(st.getBlock()))) continue;
+
+                    int startY = bottomY + (si << 4);
+                    for (int ly = 0; ly < 16; ly++) {
+                        int y = startY + ly;
+                        if (y < origin.getY() - 24 || y > origin.getY() + Math.min(r, 100)) continue;
+
+                        for (int lx = 0; lx < 16; lx++) {
+                            int x = startX + lx;
+                            for (int lz = 0; lz < 16; lz++) {
+                                int z = startZ + lz;
+                                BlockState state = section.getBlockState(lx, ly, lz);
+                                if (!allowed.contains(state.getBlock())) continue;
+
+                                mutable.set(x, y, z);
+                                if (recentTargets.containsKey(mutable)) continue;
+
+                                Vec3d center = Vec3d.ofCenter(mutable);
+                                double distSq = eyePos.squaredDistanceTo(center);
+                                if (distSq > maxDistSq) continue;
+
+                                if (hasLineOfSight(eyePos, center, mutable)) {
+                                    if (distSq < bestVisibleDistSq) {
+                                        bestVisibleDistSq = distSq;
+                                        bestVisible = mutable.toImmutable();
+                                    }
+                                } else if (autoMove.get() && distSq < bestAnyDistSq) {
+                                    bestAnyDistSq = distSq;
+                                    bestAny = mutable.toImmutable();
+                                }
+                            }
                         }
-                    } else if (autoMove.get() && distSq < bestAnyDistSq) {
-                        bestAnyDistSq = distSq;
-                        bestAny = pos;
                     }
                 }
             }
         }
-        // Ưu tiên block đang nhìn thấy trực tiếp trước; nếu không có mới chạy tìm block bị che
         return bestVisible != null ? bestVisible : bestAny;
     }
 
