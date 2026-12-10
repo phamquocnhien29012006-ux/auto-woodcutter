@@ -66,12 +66,12 @@ public class AutoTranslate extends Module {
     );
 
     private static final Pattern VI_ACCENTED = Pattern.compile("[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]", Pattern.CASE_INSENSITIVE);
-    private static final Set<String> VI_NO_ACCENT_WORDS = Set.of(
+    private static final Set<String> VI_NO_ACCENT_WORDS = new HashSet<>(Arrays.asList(
         "khong", "ko", "duoc", "dc", "khum", "chao", "xin", "cam", "on", "giup", "minh", "tui",
         "ban", "mua", "bao", "nhieu", "nhiu", "dau", "vay", "sao", "nha", "nhe", "nhi", "roi",
         "chua", "dang", "choi", "cung", "di", "ve", "lam", "gi", "nay", "kia", "do", "day",
-        "thu", "xem", "co", "ai", "biet", "khongg", "huhu", "qua", "lam", "nguoi", "tien", "vang"
-    );
+        "thu", "xem", "co", "ai", "biet", "khongg", "huhu", "qua", "nguoi", "tien", "vang"
+    ));
 
     private static final Pattern CHAT_FORMAT = Pattern.compile("^(?:\\[★?\\d+\\]\\s*)?(?:\\[[^\\]]+\\]\\s*)?(?:[A-Za-z0-9_+]+\\s+)?([^:]{1,24}?):\\s+(.+)$");
 
