@@ -13,6 +13,7 @@ public class Addon extends MeteorAddon {
     @Override
     public void onInitialize() {
         Modules.get().add(new AutoWoodcutter());
+        Modules.get().add(new AutoReforge())
         Modules.get().add(new AutoBlockAim());
         Modules.get().add(new AutoTranslate());
         Modules.get().add(new AutoChatGames());
