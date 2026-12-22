@@ -1,4 +1,4 @@
-package com.example.addon.modules; // Đổi cho khớp package với AutoWoodcutter / AutoChatGames của bạn
+package com.example.addon.modules;
 
 import meteordevelopment.meteorclient.events.game.ReceiveMessageEvent;
 import meteordevelopment.meteorclient.events.world.TickEvent;
@@ -15,7 +15,9 @@ import net.minecraft.screen.GenericContainerScreenHandler;
 import net.minecraft.screen.slot.SlotActionType;
 import net.minecraft.text.Text;
 
+import java.util.EnumMap;
 import java.util.Locale;
+import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -25,56 +27,55 @@ public class AutoReforge extends Module {
     private static final Pattern POSITIVE_PERCENT = Pattern.compile("\\(\\+(\\d+(?:\\.\\d+)?)%\\)");
 
     private final SettingGroup sgGeneral = settings.getDefaultGroup();
+    private final SettingGroup sgPickaxe = settings.createGroup("Pickaxe");
+    private final SettingGroup sgSword = settings.createGroup("Sword / Wand");
+    private final SettingGroup sgWear = settings.createGroup("Wear / Offhand");
+    private final SettingGroup sgAccessory = settings.createGroup("Accessory");
 
-    private final Setting<Reforge> targetReforge = sgGeneral.add(new EnumSetting.Builder<Reforge>()
-        .name("target-reforge")
-        .description("Dòng reforge muốn dừng lại khi quay trúng (Any = chấp nhận mọi dòng).")
-        .defaultValue(Reforge.Fortunate)
-        .build()
-    );
+    private final Map<Reforge, Setting<Boolean>> reforgeToggles = new EnumMap<>(Reforge.class);
 
     private final Setting<Rarity> minRarity = sgGeneral.add(new EnumSetting.Builder<Rarity>()
         .name("min-rarity")
-        .description("Bậc rarity tối thiểu để dừng.")
+        .description("Minimum rarity required to stop.")
         .defaultValue(Rarity.LEGENDARY)
         .build()
     );
 
-    private final Setting<Integer> clickDelay = sgGeneral.add(new IntSetting.Builder()
+    private final Setting<Integer> clickDelay = sgGeneral.add(new IntSetting.Builder>()
         .name("click-delay")
-        .description("Số tick chờ giữa mỗi lần bấm cái đe.")
+        .description("Ticks to wait between anvil clicks.")
         .defaultValue(4)
         .min(1)
         .sliderMax(40)
         .build()
     );
 
-    private final Setting<Integer> maxClicks = sgGeneral.add(new IntSetting.Builder()
+    private final Setting<Integer> maxClicks = sgGeneral.add(new IntSetting.Builder>()
         .name("max-clicks")
-        .description("Giới hạn số lần bấm (0 = không giới hạn).")
+        .description("Maximum clicks before stopping (0 = unlimited).")
         .defaultValue(0)
         .min(0)
         .sliderMax(5000)
         .build()
     );
 
-    private final Setting<Boolean> stopOnLowCoins = sgGeneral.add(new BoolSetting.Builder()
+    private final Setting<Boolean> stopOnLowCoins = sgGeneral.add(new BoolSetting.Builder>()
         .name("stop-on-low-coins")
-        .description("Tự dừng nếu chat báo không đủ tiền.")
+        .description("Stop automatically when chat reports insufficient coins.")
         .defaultValue(true)
         .build()
     );
 
-    private final Setting<Boolean> notify = sgGeneral.add(new BoolSetting.Builder()
+    private final Setting<Boolean> notify = sgGeneral.add(new BoolSetting.Builder>()
         .name("notify")
-        .description("Báo trong chat khi quay trúng hoặc dừng.")
+        .description("Send a chat message when a target reforge is hit or stopped.")
         .defaultValue(true)
         .build()
     );
 
-    private final Setting<Boolean> autoDisable = sgGeneral.add(new BoolSetting.Builder()
+    private final Setting<Boolean> autoDisable = sgGeneral.add(new BoolSetting.Builder>()
         .name("auto-disable")
-        .description("Tự tắt module khi quay trúng.")
+        .description("Disable module after hitting a target reforge.")
         .defaultValue(true)
         .build()
     );
@@ -83,7 +84,23 @@ public class AutoReforge extends Module {
     private int clicks = 0;
 
     public AutoReforge() {
-        super(Categories.Misc, "auto-reforge", "Tự bấm cái đe trong Weapon Reforge đến khi ra dòng và rarity mong muốn.");
+        super(Categories.Misc, "auto-reforge", "Auto clicks the anvil in Weapon Reforge until a selected reforge & rarity is hit.");
+
+        for (Reforge r : Reforge.values()) {
+            SettingGroup group = switch (r.group) {
+                case PICKAXE -> sgPickaxe;
+                case SWORD -> sgSword;
+                case WEAR -> sgWear;
+                case ACCESSORY -> sgAccessory;
+            };
+            Setting<Boolean> toggle = group.add(new BoolSetting.Builder()
+                .name(r.name().toLowerCase(Locale.ROOT))
+                .description("Stop when rolling " + r.name() + ".")
+                .defaultValue(r == Reforge.Fortunate)
+                .build()
+            );
+            reforgeToggles.put(r, toggle);
+        }
     }
 
     @Override
@@ -97,7 +114,7 @@ public class AutoReforge extends Module {
         if (!stopOnLowCoins.get()) return;
         String msg = event.getMessage().getString().toLowerCase(Locale.ROOT);
         if (msg.contains("not enough") || msg.contains("can't afford") || msg.contains("cannot afford") || msg.contains("insufficient")) {
-            if (notify.get()) info("Đã dừng: Không đủ Coins (đã bấm %d lần).", clicks);
+            if (notify.get()) info("Stopped: not enough Coins (clicked %d times).", clicks);
             toggle();
         }
     }
@@ -117,19 +134,17 @@ public class AutoReforge extends Module {
         ItemStack anvil = handler.getSlot(ANVIL_SLOT).getStack();
         if (weapon.isEmpty() || !anvil.isOf(Items.ANVIL)) return;
 
-        // 1. Đọc tên reforge và rarity hiện tại của vật phẩm trong ô 22
         String itemName = stripFormatting(weapon.getName().getString());
         Reforge currentReforge = detectReforge(itemName);
-        boolean isAccessory = currentReforge != null && currentReforge.accessoryScale;
+        boolean isAccessory = currentReforge != null && currentReforge.group == ReforgeGroup.ACCESSORY;
         Rarity currentRarity = detectRarity(weapon, isAccessory);
 
-        // 2. Kiểm tra đã đạt điều kiện chưa
-        boolean reforgeMatch = targetReforge.get() == Reforge.Any || currentReforge == targetReforge.get();
+        boolean reforgeMatch = isReforgeSelected(currentReforge);
         boolean rarityMatch = currentRarity != null && currentRarity.ordinal() >= minRarity.get().ordinal();
 
         if (reforgeMatch && rarityMatch) {
             if (notify.get()) {
-                info("Trúng %s (%s) sau %d lần reforge!",
+                info("Hit %s (%s) after %d clicks!",
                     currentReforge != null ? currentReforge.name() : "Unknown",
                     currentRarity.name(),
                     clicks
@@ -139,14 +154,12 @@ public class AutoReforge extends Module {
             return;
         }
 
-        // 3. Kiểm tra giới hạn số lần bấm
         if (maxClicks.get() > 0 && clicks >= maxClicks.get()) {
-            if (notify.get()) warning("Đã đạt giới hạn %d lần bấm, tự dừng.", maxClicks.get());
+            if (notify.get()) warning("Reached max clicks (%d), stopping.", maxClicks.get());
             toggle();
             return;
         }
 
-        // 4. Đợi delay rồi bấm cái đe (ô 31)
         if (timer > 0) {
             timer--;
             return;
@@ -157,10 +170,24 @@ public class AutoReforge extends Module {
         timer = clickDelay.get();
     }
 
+    private boolean isReforgeSelected(Reforge current) {
+        boolean anyChecked = false;
+        for (Setting<Boolean> s : reforgeToggles.values()) {
+            if (s.get()) {
+                anyChecked = true;
+                break;
+            }
+        }
+        // If nothing is checked, accept any reforge
+        if (!anyChecked) return true;
+        if (current == null) return false;
+        Setting<Boolean> toggle = reforgeToggles.get(current);
+        return toggle != null && toggle.get();
+    }
+
     private Reforge detectReforge(String itemName) {
         String lower = itemName.toLowerCase(Locale.ROOT).trim();
         for (Reforge r : Reforge.values()) {
-            if (r == Reforge.Any) continue;
             if (lower.startsWith(r.name().toLowerCase(Locale.ROOT) + " ")) {
                 return r;
             }
@@ -186,7 +213,6 @@ public class AutoReforge extends Module {
 
         if (bestPercent < 0) return null;
 
-        // So khớp theo bảng % thường hoặc % Accessory (1/4)
         for (Rarity r : Rarity.values()) {
             double expected = accessoryScale ? r.accessoryPercent : r.standardPercent;
             if (Math.abs(bestPercent - expected) < 0.001) {
@@ -219,41 +245,46 @@ public class AutoReforge extends Module {
         }
     }
 
-    public enum Reforge {
-        Any(false),
+    private enum ReforgeGroup {
+        PICKAXE,
+        SWORD,
+        WEAR,
+        ACCESSORY
+    }
 
+    public enum Reforge {
         // Pickaxe
-        Fortunate(false),
-        Swift(false),
+        Fortunate(ReforgeGroup.PICKAXE),
+        Swift(ReforgeGroup.PICKAXE),
 
         // Sword / Dungeon Wand
-        Brutal(false),
-        Savage(false),
-        Fierce(false),
-        Charged(false),
+        Brutal(ReforgeGroup.SWORD),
+        Savage(ReforgeGroup.SWORD),
+        Fierce(ReforgeGroup.SWORD),
+        Charged(ReforgeGroup.SWORD),
 
         // All Wear, Offhand
-        Reinforced(false),
-        Wise(false),
-        Blessed(false),
-        Forceful(false),
-        Exposed(false),
-        Nimble(false),
-        Mechanized(false),
-        Vicious(false),
+        Reinforced(ReforgeGroup.WEAR),
+        Wise(ReforgeGroup.WEAR),
+        Blessed(ReforgeGroup.WEAR),
+        Forceful(ReforgeGroup.WEAR),
+        Exposed(ReforgeGroup.WEAR),
+        Nimble(ReforgeGroup.WEAR),
+        Mechanized(ReforgeGroup.WEAR),
+        Vicious(ReforgeGroup.WEAR),
 
         // Accessory (1/4 % scale)
-        Godly(true),
-        Superior(true),
-        Itchy(true),
-        Vivid(true),
-        Robotic(true),
-        Zealous(true);
+        Godly(ReforgeGroup.ACCESSORY),
+        Superior(ReforgeGroup.ACCESSORY),
+        Itchy(ReforgeGroup.ACCESSORY),
+        Vivid(ReforgeGroup.ACCESSORY),
+        Robotic(ReforgeGroup.ACCESSORY),
+        Zealous(ReforgeGroup.ACCESSORY);
 
-        public final boolean accessoryScale;
+        public final ReforgeGroup group;
 
-        Reforge(boolean accessoryScale) {
-            this.accessoryScale = accessoryScale;
+        Reforge(ReforgeGroup group) {
+            this.group = group;
         }
     }
 }
