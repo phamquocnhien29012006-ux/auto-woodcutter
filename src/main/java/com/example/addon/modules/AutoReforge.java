@@ -21,7 +21,7 @@ import java.util.regex.Pattern;
 
 public class AutoReforge extends Module {
     private static final int ITEM_SLOT = 22;
-    private static final int ANVIL_SLOT = 31;
+    private static final int ANVIL_SLOT = 40;
     private static final Pattern POSITIVE_PERCENT = Pattern.compile("\\(\\+(\\d+(?:\\.\\d+)?)%\\)");
 
     private final SettingGroup sgGeneral = settings.getDefaultGroup();
