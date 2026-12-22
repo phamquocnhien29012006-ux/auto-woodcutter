@@ -41,7 +41,7 @@ public class AutoReforge extends Module {
         .build()
     );
 
-    private final Setting<Integer> clickDelay = sgGeneral.add(new IntSetting.Builder>()
+    private final Setting<Integer> clickDelay = sgGeneral.add(new IntSetting.Builder()
         .name("click-delay")
         .description("Ticks to wait between anvil clicks.")
         .defaultValue(4)
@@ -50,7 +50,7 @@ public class AutoReforge extends Module {
         .build()
     );
 
-    private final Setting<Integer> maxClicks = sgGeneral.add(new IntSetting.Builder>()
+    private final Setting<Integer> maxClicks = sgGeneral.add(new IntSetting.Builder()
         .name("max-clicks")
         .description("Maximum clicks before stopping (0 = unlimited).")
         .defaultValue(0)
@@ -59,21 +59,21 @@ public class AutoReforge extends Module {
         .build()
     );
 
-    private final Setting<Boolean> stopOnLowCoins = sgGeneral.add(new BoolSetting.Builder>()
+    private final Setting<Boolean> stopOnLowCoins = sgGeneral.add(new BoolSetting.Builder()
         .name("stop-on-low-coins")
         .description("Stop automatically when chat reports insufficient coins.")
         .defaultValue(true)
         .build()
     );
 
-    private final Setting<Boolean> notify = sgGeneral.add(new BoolSetting.Builder>()
+    private final Setting<Boolean> notify = sgGeneral.add(new BoolSetting.Builder()
         .name("notify")
         .description("Send a chat message when a target reforge is hit or stopped.")
         .defaultValue(true)
         .build()
     );
 
-    private final Setting<Boolean> autoDisable = sgGeneral.add(new BoolSetting.Builder>()
+    private final Setting<Boolean> autoDisable = sgGeneral.add(new BoolSetting.Builder()
         .name("auto-disable")
         .description("Disable module after hitting a target reforge.")
         .defaultValue(true)
